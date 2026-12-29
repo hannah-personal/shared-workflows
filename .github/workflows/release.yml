@@ -1,0 +1,31 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/**"
+      - "!.github/workflows/release.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Create the next version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          LAST=$(git tag --list 'v*' | sed -n 's/^v\([0-9][0-9]*\)$/\1/p' | sort -n | tail -n 1)
+          NEXT="v$(( ${LAST:-0} + 1 ))"
+          echo "Releasing $NEXT (last was ${LAST:+v$LAST})"
+          gh release create "$NEXT" --target "$GITHUB_SHA" --generate-notes

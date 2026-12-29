@@ -1,0 +1,63 @@
+name: Publish image
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Image name, published as ghcr.io/<owner>/<image>
+        required: true
+        type: string
+      deploy:
+        description: Call the receiver after publishing
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      DEPLOY_URL:
+        required: false
+      DEPLOY_SECRET:
+        required: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      # Publish only for pushes to main (includes merges from PRs), never on pull requests themselves
+      PUBLISH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set image name
+        env:
+          IMAGE_NAME: ${{ inputs.image }}
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME,,}" >> "$GITHUB_ENV"
+
+      - uses: docker/login-action@v3
+        if: env.PUBLISH == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          push: ${{ env.PUBLISH == 'true' }}
+          tags: ${{ env.IMAGE }}:latest
+
+      - name: Trigger deploy
+        if: env.PUBLISH == 'true' && inputs.deploy
+        env:
+          URL: ${{ secrets.DEPLOY_URL }}
+          SECRET: ${{ secrets.DEPLOY_SECRET }}
+        run: |
+          if [ -z "$URL" ] || [ -z "$SECRET" ]; then
+            echo "deploy is on, but DEPLOY_URL or DEPLOY_SECRET is not set"
+            exit 1
+          fi
+          BODY=$(printf '{"repository":"%s","time":%s}' "$GITHUB_REPOSITORY" "$(date +%s)")
+          SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" | sed 's/^.* //')
+          curl -fsS -X POST "$URL" \
+            -H "Content-Type: application/json" \
+            -H "X-GitHub-Event: deploy" \
+            -H "X-Hub-Signature-256: sha256=$SIG" \
+            --data "$BODY"
